@@ -78,6 +78,34 @@ class EmulatorJS {
      * @param {boolean} dontExtract If true, the downloaded file will not be extracted, but will still be cached (default is false, overridden by forceExtract).
      * @returns A promise that resolves with the downloaded file data.
      */
+    /**
+     * Decode a downloadFile() result requested with responseType "text" back into JSON.
+     *
+     * downloadFile resolves `{ data: EJS_CacheItem }`, and EJS_Cache stores a text response as a
+     * single UTF-8-encoded file — so the body has to be decoded out of `files[0].bytes`. Nothing
+     * does that on the HTTP path: EJS_Cache only JSON.parses in handleNonHttpUrl(), which handles
+     * blob: URLs. Every caller expecting parsed JSON therefore received a cache item instead, and
+     * failed in whatever way its own property checks happened to fail.
+     *
+     * @returns The parsed object, or null if the download failed or the body was not valid JSON.
+     */
+    parseJsonDownload(res) {
+        if (!res || res === -1) return null;
+        let data = res.data;
+        if (data === null || data === undefined) return null;
+        if (typeof data === "object" && Array.isArray(data.files)) {
+            if (data.files.length === 0) return null;
+            data = new TextDecoder().decode(data.files[0].bytes);
+        }
+        if (typeof data === "string") {
+            try {
+                return JSON.parse(data);
+            } catch (e) {
+                return null;
+            }
+        }
+        return typeof data === "object" ? data : null;
+    }
     downloadFile(path, type, progress, notWithPath, opts, forceExtract = false, dontCache = false, dontExtract = false) {
         if (this.debug) console.log("[EJS " + type + "] Downloading " + path);
         return new Promise(async (resolve) => {
@@ -697,11 +725,7 @@ class EmulatorJS {
         const reportUrl = `${report}?v=${cacheBustParam}`;
 
         this.downloadFile(reportUrl, this.downloadType.reports.name, null, false, { responseType: "text", method: "GET" }, false, this.downloadType.reports.dontCache).then(async rep => {
-            if (rep === -1 || typeof rep === "string" || typeof rep.data === "string") {
-                rep = {};
-            } else {
-                rep = rep.data;
-            }
+            rep = this.parseJsonDownload(rep) || {};
             if (!rep.buildStart) {
                 console.warn("Could not fetch core report JSON at " + reportUrl + "! Core caching will be disabled!");
                 rep.buildStart = Math.random() * 100;
@@ -5900,8 +5924,7 @@ class EmulatorJS {
 
                         const fetchCheatJson = async (url) => {
                             const res = await this.downloadFile(url, "cheats", null, true, { responseType: "text", method: "GET" });
-                            if (res === -1) return null;
-                            return res.data;
+                            return this.parseJsonDownload(res);
                         };
 
                         try {
@@ -5918,9 +5941,6 @@ class EmulatorJS {
                                     );
                                 }
                             }
-                            // downloadFile tries JSON.parse internally and swallows failures,
-                            // so data may be the already-parsed object or still a string.
-                            if (typeof data === "string") data = JSON.parse(data);
                             if (
                                 data &&
                                 data.data &&
