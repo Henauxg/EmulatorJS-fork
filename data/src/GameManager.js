@@ -37,6 +37,11 @@ class EJS_GameManager {
             getControllerPortInfo: this.Module.cwrap("ejs_get_controller_port_info", "string", [])
         }
 
+        // Cores create their own subdirectory under this one, but nothing creates the root, and
+        // RetroArch does not create it either — so it has to exist before the config is read.
+        this.systemDirectory = "/home/web_user/retroarch/userdata/system";
+        this.mkdirTree(this.systemDirectory);
+
         this.writeFile("/home/web_user/.config/retroarch/retroarch.cfg", this.getRetroArchCfg());
 
         this.writeConfigFile();
@@ -129,14 +134,16 @@ class EJS_GameManager {
         });
     }
     writeFile(path, data) {
-        const parts = path.split("/");
+        this.mkdirTree(path.substring(0, path.lastIndexOf("/")));
+        this.FS.writeFile(path, data);
+    }
+    mkdirTree(path) {
         let current = "/";
-        for (let i = 0; i < parts.length - 1; i++) {
-            if (!parts[i].trim()) continue;
-            current += parts[i] + "/";
+        for (const part of path.split("/")) {
+            if (!part.trim()) continue;
+            current += part + "/";
             this.mkdir(current);
         }
-        this.FS.writeFile(path, data);
     }
     mkdir(path) {
         try {
@@ -156,7 +163,13 @@ class EJS_GameManager {
             "slowmotion_ratio = 3.0\n" +
             (this.EJS.rewindEnabled ? "rewind_enable = true\n" : "") +
             (this.EJS.rewindEnabled ? "rewind_granularity = 6\n" : "") +
-            "savefile_directory = \"/data/saves\"\n";
+            "savefile_directory = \"/data/saves\"\n" +
+            // Without this, GET_SYSTEM_DIRECTORY returns "" and cores that need writable system
+            // storage refuse to load content. melonDS DS is one: it wants somewhere to put SD
+            // card images, generated firmware and wfcsettings.bin, and fails even with its
+            // built-in BIOS replacements selected. RetroArch then displays its own menu where
+            // the game should be, which reads like a broken ROM rather than a missing path.
+            "system_directory = \"" + this.systemDirectory + "\"\n";
 
         if (this.EJS.retroarchOpts && Array.isArray(this.EJS.retroarchOpts)) {
             this.EJS.retroarchOpts.forEach(option => {
