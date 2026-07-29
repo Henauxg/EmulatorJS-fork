@@ -155,7 +155,44 @@ class EJS_GameManager {
             "screenshot_directory = \"/\"\n" +
             "block_sram_overwrite = false\n" +
             "video_gpu_screenshot = false\n" +
-            "audio_latency = 64\n" +
+            // 128 ms rather than 64: dynamic rate control below is a servo on buffer occupancy,
+            // and a bigger buffer gives it more time to converge before running dry. Costs audio
+            // latency, which is far less noticeable than breakup.
+            "audio_latency = 128\n" +
+            // Let dynamic rate control absorb a browser-sized speed deficit.
+            //
+            // RetroArch continuously nudges the resampler ratio to keep the audio buffer at its
+            // target occupancy, which is what stops a core running slightly off-rate from
+            // crackling. The default window is `audio_rate_control_delta = 0.005` — half a
+            // percent — which suits a native build that holds full speed and only jitters.
+            //
+            // A wasm build routinely does not. A demanding core sharing the browser's main thread
+            // with compositing and audio can sit a few percent under its nominal rate for minutes
+            // at a time (measured: melonDS DS at 57 fps against the DS's 59.83, ~5%). That is ten
+            // times the adjustment room the resampler is allowed, so it saturates and the buffer
+            // starves anyway — continuous crackling rather than the occasional dropout the
+            // default is tuned for.
+            //
+            // Sizing the window matters more than it looks, because rate control is a
+            // *proportional* servo, not a clamp (audio/audio_driver.c):
+            //
+            //     direction = (write_avail - buffer_size/2) / (buffer_size/2)   // -1 .. +1
+            //     adjust    = 1.0 + rate_control_delta * direction
+            //
+            // The full ±delta is only reached when the buffer is completely empty or completely
+            // full. So a delta merely *equal* to the deficit puts equilibrium at direction ≈ 1.0
+            // — the servo saturated, buffer resting at empty, which is exactly where dropouts
+            // happen. Measured: 0.05 against a ~4.7% deficit (57 fps vs 59.83) was still choppy.
+            //
+            // The window has to be roughly 2-3x the expected deficit for the buffer to settle
+            // near half full. 0.15 puts a 5% deficit at direction ≈ 0.33, with room left over
+            // for the jitter on top of it.
+            //
+            // The audible cost is pitch tracking the speed deficit, imperceptible at these
+            // magnitudes and arguably more correct: video is already running slow, so audio now
+            // agrees with it instead of fighting it.
+            "audio_rate_control = true\n" +
+            "audio_rate_control_delta = 0.15\n" +
             "video_top_portrait_viewport = true\n" +
             "video_vsync = true\n" +
             "video_smooth = false\n" +
